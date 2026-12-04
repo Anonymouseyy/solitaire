@@ -3,6 +3,7 @@
   'use strict';
 
   const S = window.Solitaire;
+  const Solver = window.SolitaireSolver;
   const { Game, suitOf, rankOf, isRed, isFoundationRef, isTableauRef, refIndex } = S;
 
   const SAVE_KEY = 'solitaire.save.v1';
@@ -29,6 +30,13 @@
   const btnUndo = $('#btn-undo');
   const btnHint = $('#btn-hint');
   const btnMenu = $('#btn-menu');
+  const btnSolve = $('#btn-solve');
+  const solutionBar = $('#solution-bar');
+  const solStatus = $('#sol-status');
+  const solBack = $('#sol-back');
+  const solPlay = $('#sol-play');
+  const solNext = $('#sol-next');
+  const solExit = $('#sol-exit');
   const btnFinish = $('#btn-autofinish');
   const toastEl = $('#toast');
   const dlgMenu = $('#dlg-menu');
@@ -61,6 +69,11 @@
   let hintTimer = 0;
   let toastTimer = 0;
   let dealTimers = [];
+  let shuffling = false; // looking for a winnable deal; the board is locked meanwhile
+  let shuffleToken = 0;
+  // While a solution is playing, `game` is the replay and the player's game waits here:
+  // { saved, actions, index, back: [snapshots], playing, timer }
+  let viewing = null;
 
   // ---- Storage helpers ----
   function loadJSON(key, fallback) {
@@ -91,7 +104,8 @@
   }
 
   function saveGame() {
-    if (!game) return;
+    // Mid-shuffle there is nothing new to keep; during a solution, `game` is only the replay.
+    if (!game || shuffling || viewing) return;
     const data = {
       v: 1,
       game: game.toJSON(),
@@ -130,6 +144,7 @@
     }
   }
   function resumeClock() {
+    if (viewing) return; // the clock stays paused while a solution plays
     if (timerActive && runningSince === null && document.visibilityState !== 'hidden') runningSince = Date.now();
   }
   function formatTime(ms) {
@@ -245,7 +260,8 @@
       upOff: Math.max(Math.round(idx * 1.45), Math.round(ch * 0.25)),
       minUpOff: Math.round(idx * 1.25),
       fanOff: Math.round(cw * 0.4),
-      tableauMaxH: availH - tableauTop - gap,
+      // Leave room for the playback bar so it never covers the bottom cards.
+      tableauMaxH: availH - tableauTop - gap - (viewing ? 70 : 0),
     };
     const st = boardEl.style;
     st.setProperty('--cw', cw + 'px');
@@ -384,11 +400,7 @@
       setZ(el, p.z, moved && animate, delay);
     }
 
-    for (const ref in slotEls) {
-      const el = slotEls[ref];
-      const p = slotXY(ref);
-      el.style.transform = 'translate(' + p.x + 'px, ' + p.y + 'px)';
-    }
+    placeSlots();
     const stockSlot = slotEls.stock;
     stockSlot.classList.toggle('can-recycle', game.stock.length === 0 && game.waste.length > 0);
     stockSlot.classList.toggle('is-empty', game.stock.length === 0 && game.waste.length === 0);
@@ -402,6 +414,13 @@
     updateHud();
   }
 
+  function placeSlots() {
+    for (const ref in slotEls) {
+      const p = slotXY(ref);
+      slotEls[ref].style.transform = 'translate(' + p.x + 'px, ' + p.y + 'px)';
+    }
+  }
+
   function updateHud() {
     scoreEl.textContent = String(game.score);
     movesEl.textContent = String(game.moves);
@@ -410,10 +429,11 @@
     btnUndo.disabled = busy || !game.canUndo();
     btnHint.disabled = busy || game.isWon();
     btnFinish.hidden = busy || !game.canAutoFinish();
+    btnSolve.disabled = busy || game.isWon();
   }
 
   function isBusy() {
-    return autoFinishing || celebrating || performance.now() < lockUntil;
+    return !!viewing || shuffling || autoFinishing || celebrating || performance.now() < lockUntil;
   }
 
   // ---- Feedback ----
@@ -449,7 +469,7 @@
     clearHint();
     const h = game.getHint();
     if (!h) {
-      toast('No useful moves left. Undo some moves or start a new game.', 3400);
+      toast('No useful moves left. Undo some moves, or press Solution to watch a way to win.', 3800);
       return;
     }
     let els;
@@ -488,11 +508,121 @@
 
   function stopAsyncWork() {
     autoToken++;
+    shuffleToken++;
+    shuffling = false;
     autoFinishing = false;
     celebrating = false;
     dealTimers.forEach(clearTimeout);
     dealTimers = [];
     lockUntil = 0;
+  }
+
+  function stockTransform() {
+    const s = slotXY('stock');
+    return transformFor(s.x, s.y, 0);
+  }
+
+  // Puts every card face down on the stock straight away (no animation).
+  function snapToStock() {
+    const stockT = stockTransform();
+    boardEl.classList.add('no-anim');
+    cardEls.forEach((el, id) => {
+      clearTimeout(el._zTimer);
+      el._landAt = 0;
+      el.style.setProperty('--delay', '0ms');
+      el.classList.remove('face-up');
+      el._up = false;
+      el.style.transform = stockT;
+      el._t = stockT;
+      el.style.zIndex = String(10 + id);
+    });
+    placeSlots();
+    boardEl.style.height = L.availH + 'px';
+    void boardEl.offsetWidth;
+    boardEl.classList.remove('no-anim');
+  }
+
+  // Slides every card back onto the stock, face down. Returns how long that takes.
+  function gatherToStock() {
+    const stockT = stockTransform();
+    if (cardEls.every((el) => el._t === stockT && !el._up)) return 0;
+    if (!motionOK()) {
+      snapToStock();
+      return 0;
+    }
+    cardEls.forEach((el, id) => {
+      el.style.setProperty('--delay', '0ms');
+      el.classList.remove('face-up');
+      el._up = false;
+      el.style.transform = stockT;
+      el._t = stockT;
+      setZ(el, 10 + id, true, 0);
+    });
+    return 380;
+  }
+
+  // Starts a new game. Without a seed, it first searches for a deal that can
+  // be won (see solver.js), a few milliseconds at a time so the page stays
+  // responsive. With a seed (restarting a deal) it deals that seed again.
+  function newDeal(drawCount, seed) {
+    cancelPress();
+    stopAsyncWork();
+    clearHint();
+    if (dlgWin.open) dlgWin.close();
+    pauseClock();
+    timerActive = false; // the current game is being replaced
+    shuffling = true;
+    const token = ++shuffleToken;
+    updateHud();
+    const settledAt = performance.now() + gatherToStock();
+    const deal = (found) => {
+      if (token !== shuffleToken) return;
+      const wait = settledAt - performance.now();
+      if (wait > 0) {
+        dealTimers.push(setTimeout(() => deal(found), wait));
+        return;
+      }
+      shuffling = false;
+      startNewGame(found, drawCount);
+    };
+    if (seed !== undefined) deal(seed);
+    else findWinnableSeed(drawCount, token, deal);
+  }
+
+  function findWinnableSeed(drawCount, token, onFound) {
+    let seed = randomSeed();
+    let search = new Solver.Search(Game.deal(seed, drawCount));
+    let workMs = 0; // time spent searching, not counting gaps between slices
+    let noticeShown = false;
+    const work = () => {
+      if (token !== shuffleToken) return;
+      const sliceStart = performance.now();
+      while (performance.now() - sliceStart < 12) {
+        const status = search.step(1000);
+        if (status === 'solved' && Solver.replay(seed, drawCount, search.solution)) {
+          if (noticeShown) toastEl.classList.remove('show');
+          onFound(seed);
+          return;
+        }
+        if (status !== 'running') {
+          seed = randomSeed();
+          search = new Solver.Search(Game.deal(seed, drawCount));
+        }
+      }
+      workMs += performance.now() - sliceStart;
+      if (workMs > 15000) {
+        // Practically unreachable (about 7 in 10 deals pass); never leave the player stuck.
+        onFound(seed);
+        toast("Couldn't confirm this deal can be won.", 4000);
+        return;
+      }
+      if (!noticeShown && workMs > 500) {
+        noticeShown = true;
+        toast('Finding a deal that can be won…', 15000);
+      }
+      dealTimers.push(setTimeout(work, 0));
+    };
+    work();
   }
 
   function startNewGame(seed, drawCount) {
@@ -524,27 +654,11 @@
       render({ animate: false });
       return;
     }
-    const s = slotXY('stock');
-    const stockT = transformFor(s.x, s.y, 0);
-    const scattered = cardEls.some((el) => el._t !== stockT);
     const order = dealOrder();
-    const gatherMs = scattered ? 380 : 0;
+    const gatherMs = gatherToStock();
     const step = 32;
     lockUntil = performance.now() + gatherMs + order.length * step + 380;
     updateHud();
-
-    if (scattered) {
-      // Gather everything back onto the stock, face down.
-      for (let id = 0; id < 52; id++) {
-        const el = cardEls[id];
-        el.style.setProperty('--delay', '0ms');
-        el.classList.remove('face-up');
-        el._up = false;
-        el.style.transform = stockT;
-        el._t = stockT;
-        setZ(el, 10 + id, true, 0);
-      }
-    }
 
     dealTimers.push(
       setTimeout(() => {
@@ -727,7 +841,7 @@
   });
 
   dlgWin.addEventListener('close', () => {
-    if (dlgWin.returnValue === 'again') startNewGame(randomSeed(), settings.drawCount);
+    if (dlgWin.returnValue === 'again') newDeal(settings.drawCount);
     dlgWin.returnValue = '';
   });
 
@@ -736,17 +850,19 @@
   }
 
   function requestNewGame() {
+    if (viewing) exitSolution();
     if (anyDialogOpen()) return;
     if (gameInProgress()) {
       confirmThen('Start a new game?', 'Your current game will be lost.', 'New game', () =>
-        startNewGame(randomSeed(), settings.drawCount)
+        newDeal(settings.drawCount)
       );
     } else {
-      startNewGame(randomSeed(), settings.drawCount);
+      newDeal(settings.drawCount);
     }
   }
 
   function openMenu() {
+    if (viewing) exitSolution();
     if (anyDialogOpen()) return;
     cancelPress();
     dlgMenu.querySelectorAll('input[name="draw"]').forEach((input) => {
@@ -782,9 +898,9 @@
     const value = Number(e.target.value) === 3 ? 3 : 1;
     settings.drawCount = value;
     saveJSON(SETTINGS_KEY, settings);
-    if (!gameInProgress() && !game.isWon() && game.drawCount !== value) {
+    if (shuffling || (!gameInProgress() && !game.isWon() && game.drawCount !== value)) {
       // Nothing played yet in this deal, so switch straight away.
-      startNewGame(randomSeed(), value);
+      newDeal(value);
     }
     updateDrawNote();
   });
@@ -801,8 +917,9 @@
 
   $('#btn-restart').addEventListener('click', () => {
     dlgMenu.close();
-    const seed = game.seed;
-    startNewGame(seed, settings.drawCount);
+    if (shuffling) return; // a new deal is already on its way
+    // Same cards and same draw mode, so the deal is still one that can be won.
+    newDeal(game.drawCount, game.seed);
     toast('Deal restarted.');
   });
 
@@ -817,6 +934,119 @@
       toast('Record reset.');
     });
   });
+
+  // ---- Solution playback ----
+  // Replays a winning line for the current deal from its first move. The
+  // player's game is set aside untouched (clock paused, nothing saved over
+  // it) and comes back exactly as it was.
+  function showSolution() {
+    if (isBusy() || anyDialogOpen() || game.isWon()) return;
+    const actions = Solver.findSolutionActions(game.seed, game.drawCount);
+    if (!actions) {
+      toast("Couldn't find a way to win this deal.", 3400);
+      return;
+    }
+    cancelPress();
+    clearHint();
+    saveGame(); // make sure the player's game and clock are stored first
+    pauseClock();
+    viewing = { saved: game, actions, index: 0, back: [], playing: true, timer: 0 };
+    game = Game.deal(game.seed, game.drawCount);
+    solutionBar.hidden = false;
+    document.body.classList.add('viewing-solution');
+    computeLayout();
+    render();
+    updateSolutionBar();
+    scheduleSolutionStep(900); // a moment to see the starting deal
+  }
+
+  function exitSolution() {
+    const v = viewing;
+    if (!v) return;
+    clearTimeout(v.timer);
+    viewing = null;
+    game = v.saved;
+    solutionBar.hidden = true;
+    document.body.classList.remove('viewing-solution');
+    lastTap = null;
+    computeLayout();
+    render();
+    resumeClock();
+    updateClock();
+    btnSolve.focus({ preventScroll: true });
+  }
+
+  // Applies (dir 1) or takes back (dir -1) one action without autoplaying.
+  function applySolutionAction(dir) {
+    const v = viewing;
+    if (!v) return false;
+    if (dir < 0) {
+      if (!v.back.length) return false;
+      game.applySnapshot(v.back.pop());
+      v.index--;
+    } else {
+      if (v.index >= v.actions.length) return false;
+      const a = v.actions[v.index];
+      const snap = game.snapshot();
+      const ok = a.type === 'draw' ? game.draw() : game.move(a.from, a.index, a.to);
+      if (!ok) return false; // cannot happen: the actions were checked against these rules
+      v.back.push(snap);
+      v.index++;
+    }
+    render();
+    updateSolutionBar();
+    return true;
+  }
+
+  function solutionStep(dir) {
+    if (!viewing) return;
+    setSolutionPlaying(false);
+    applySolutionAction(dir);
+  }
+
+  function scheduleSolutionStep(delay) {
+    const v = viewing;
+    clearTimeout(v.timer);
+    if (!v.playing) return;
+    v.timer = setTimeout(() => {
+      if (viewing !== v || !v.playing) return;
+      if (!applySolutionAction(1) || v.index >= v.actions.length) {
+        v.playing = false;
+        updateSolutionBar();
+        return;
+      }
+      scheduleSolutionStep(v.actions[v.index].type === 'draw' ? 300 : 520);
+    }, motionOK() ? delay : Math.max(delay, 600));
+  }
+
+  function setSolutionPlaying(on) {
+    const v = viewing;
+    if (!v) return;
+    if (on && v.index >= v.actions.length) {
+      // Finished: play again from the top.
+      game.applySnapshot(v.back[0]);
+      v.back = [];
+      v.index = 0;
+      render();
+    }
+    v.playing = on;
+    updateSolutionBar();
+    if (on) scheduleSolutionStep(250);
+    else clearTimeout(v.timer);
+  }
+
+  function updateSolutionBar() {
+    const v = viewing;
+    if (!v) return;
+    const done = v.index >= v.actions.length;
+    solStatus.textContent = done ? 'Won in ' + v.actions.length + ' moves' : 'Move ' + v.index + ' of ' + v.actions.length;
+    solBack.disabled = v.index === 0;
+    solNext.disabled = done;
+    const label = v.playing ? 'Pause' : done ? 'Play again from the start' : 'Play';
+    solPlay.classList.toggle('paused', !v.playing);
+    solPlay.setAttribute('aria-label', label);
+    solPlay.title = label + ' (Space)';
+  }
 
   // ---- Pointer input ----
   function pileRect(ref) {
@@ -999,11 +1229,27 @@
   btnUndo.addEventListener('click', doUndo);
   btnHint.addEventListener('click', showHint);
   btnMenu.addEventListener('click', openMenu);
+  btnSolve.addEventListener('click', showSolution);
+  solBack.addEventListener('click', () => solutionStep(-1));
+  solNext.addEventListener('click', () => solutionStep(1));
+  solPlay.addEventListener('click', () => viewing && setSolutionPlaying(!viewing.playing));
+  solExit.addEventListener('click', exitSolution);
   btnFinish.addEventListener('click', startAutoFinish);
 
   document.addEventListener('keydown', (e) => {
     if (anyDialogOpen() || e.defaultPrevented) return;
     const key = e.key.toLowerCase();
+    if (viewing) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (key === 'escape' || key === 's') exitSolution();
+      else if (key === 'arrowright') solutionStep(1);
+      else if (key === 'arrowleft') solutionStep(-1);
+      else if (key === ' ' && !e.target.closest('button')) {
+        e.preventDefault();
+        setSolutionPlaying(!viewing.playing);
+      }
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'z') {
       e.preventDefault();
       doUndo();
@@ -1014,6 +1260,7 @@
     else if (key === 'd') doDraw();
     else if (key === 'h') showHint();
     else if (key === 'n') requestNewGame();
+    else if (key === 's') showSolution();
   });
 
   // ---- Window events ----
@@ -1028,7 +1275,8 @@
         cancelPress();
       }
       computeLayout();
-      if (!celebrating) render({ animate: false });
+      if (shuffling) snapToStock();
+      else if (!celebrating) render({ animate: false });
     });
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(relayout).observe(tableEl);
@@ -1053,19 +1301,10 @@
   if (loadGame()) {
     render({ animate: false });
   } else {
+    // A placeholder keeps the score bar valid while the first winnable deal
+    // is found; it is never shown face up, played or saved.
     game = Game.deal(randomSeed(), settings.drawCount);
-    saveGame();
-    // Start every card face down on the stock, then deal from there.
-    const s = slotXY('stock');
-    const stockT = transformFor(s.x, s.y, 0);
-    boardEl.classList.add('no-anim');
-    cardEls.forEach((el, id) => {
-      el.style.transform = stockT;
-      el._t = stockT;
-      el.style.zIndex = String(10 + id);
-    });
-    void boardEl.offsetWidth;
-    boardEl.classList.remove('no-anim');
-    animateDeal();
+    snapToStock();
+    newDeal(settings.drawCount);
   }
 })();

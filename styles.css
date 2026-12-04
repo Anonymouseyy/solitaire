@@ -353,6 +353,78 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .autofinish:hover { filter: brightness(1.06); }
 .autofinish[hidden] { display: none; }
 
+/* ---------- Solution playback bar ---------- */
+.solution-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  z-index: 6000;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 20px);
+  padding: 8px 8px 8px 18px;
+  border-radius: 28px;
+  background: rgba(17, 22, 19, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  color: var(--ivory);
+}
+.solution-bar[hidden] { display: none; }
+.sol-status {
+  min-width: 128px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sol-controls { display: flex; align-items: center; gap: 4px; }
+.sol-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(251, 248, 240, 0.08);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sol-btn:hover:not(:disabled) { background: rgba(251, 248, 240, 0.18); }
+.sol-btn:disabled { opacity: 0.35; cursor: default; }
+.sol-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sol-btn .icon-play { fill: currentColor; stroke-width: 1.5; }
+.sol-btn .icon-play,
+.sol-btn.paused .icon-pause { display: none; }
+.sol-btn.paused .icon-play { display: block; }
+.sol-exit {
+  height: 40px;
+  margin-left: 6px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--brass);
+  color: #2a2110;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sol-exit:hover { filter: brightness(1.06); }
+@media (max-width: 480px) {
+  .solution-bar { flex-wrap: wrap; justify-content: center; gap: 6px; padding: 10px; border-radius: 18px; }
+  .sol-status { flex-basis: 100%; min-width: 0; text-align: center; }
+}
+
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
