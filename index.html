@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#173f2c">
+  <meta name="description" content="Klondike solitaire in plain HTML, CSS and JavaScript.">
+  <title>Solitaire</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='14' y='4' width='72' height='92' rx='10' fill='%23fbf8f0'/%3E%3Cpath fill='%231a1d24' d='M50 22c3 7 26 20 26 36 0 9-7 14-14 14-5 0-8-3-10-6 1 6 3 10 7 14H41c4-4 6-8 7-14-2 3-5 6-10 6-7 0-14-5-14-14 0-16 23-29 26-36z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="engine.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <svg class="sprites" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="suit-spades" viewBox="0 0 100 100">
+      <path d="M50 4C54 16 95 38 95 63c0 14-11 23-23 23-9 0-15-5-18-10 1 9 4 14 11 20H35c7-6 10-11 11-20-3 5-9 10-18 10C16 86 5 77 5 63 5 38 46 16 50 4z"/>
+    </symbol>
+    <symbol id="suit-hearts" viewBox="0 0 100 100">
+      <path d="M50 93C45 85 4 60 4 32 4 16 16 6 29 6c10 0 17 6 21 14C54 12 61 6 71 6c13 0 25 10 25 26 0 28-41 53-46 61z"/>
+    </symbol>
+    <symbol id="suit-diamonds" viewBox="0 0 100 100">
+      <path d="M50 3c10 18 24 33 40 47-16 14-30 29-40 47C40 79 26 64 10 50 26 36 40 21 50 3z"/>
+    </symbol>
+    <symbol id="suit-clubs" viewBox="0 0 100 100">
+      <circle cx="50" cy="27" r="22"/>
+      <circle cx="26" cy="59" r="22"/>
+      <circle cx="74" cy="59" r="22"/>
+      <circle cx="50" cy="52" r="13"/>
+      <path d="M50 58c1 18 5 28 15 38H35c10-10 14-20 15-38z"/>
+    </symbol>
+    <symbol id="emblem-k" viewBox="0 0 100 80">
+      <path d="M12 62 7 22l22 18L50 10l21 30 22-18-5 40z"/>
+      <rect x="12" y="66" width="76" height="9" rx="2"/>
+      <circle cx="7" cy="20" r="6"/><circle cx="50" cy="8" r="6"/><circle cx="93" cy="20" r="6"/>
+    </symbol>
+    <symbol id="emblem-q" viewBox="0 0 100 80">
+      <path d="M12 62c0-12-2-24-4-32 8 6 14 10 20 12 2-10 6-20 10-28 4 8 8 16 12 24 4-8 8-16 12-24 4 8 8 18 10 28 6-2 12-6 20-12-2 8-4 20-4 32z"/>
+      <rect x="12" y="66" width="76" height="9" rx="4.5"/>
+      <circle cx="38" cy="12" r="5"/><circle cx="62" cy="12" r="5"/><circle cx="8" cy="28" r="5"/><circle cx="92" cy="28" r="5"/>
+    </symbol>
+    <symbol id="emblem-j" viewBox="0 0 100 80">
+      <path d="M20 6h60v30c0 20-14 33-30 42C34 69 20 56 20 36z"/>
+    </symbol>
+    <symbol id="icon-recycle" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>
+    </symbol>
+  </svg>
+
+  <header class="topbar">
+    <h1 class="brand">Solitaire</h1>
+    <dl class="hud">
+      <div class="stat"><dt>Score</dt><dd id="score">0</dd></div>
+      <div class="stat"><dt>Moves</dt><dd id="moves">0</dd></div>
+      <div class="stat"><dt>Time</dt><dd id="time">0:00</dd></div>
+    </dl>
+    <nav class="actions" aria-label="Game controls">
+      <button type="button" id="btn-new" class="tool" title="New game (N)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New</span>
+      </button>
+      <button type="button" id="btn-undo" class="tool" title="Undo (Ctrl+Z)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        <span>Undo</span>
+      </button>
+      <button type="button" id="btn-hint" class="tool" title="Hint (H)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2.2h5c.1-1 .5-1.7 1.1-2.2A6 6 0 0 0 12 3z"/></svg>
+        <span>Hint</span>
+      </button>
+      <button type="button" id="btn-menu" class="tool" title="Menu" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Menu</span>
+      </button>
+    </nav>
+  </header>
+
+  <main id="table">
+    <div id="board" role="application" aria-label="Card table"></div>
+    <button type="button" id="btn-autofinish" class="autofinish" hidden>Finish the game</button>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="dlg-menu" class="sheet" aria-labelledby="menu-title">
+    <div class="sheet-head">
+      <h2 id="menu-title">Menu</h2>
+      <button type="button" class="close" data-close aria-label="Close menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <section class="sheet-section">
+      <h3>Cards drawn from the stock</h3>
+      <div class="segmented" role="radiogroup" aria-label="Cards drawn from the stock">
+        <label><input type="radio" name="draw" value="1"><span>One at a time</span></label>
+        <label><input type="radio" name="draw" value="3"><span>Three at a time</span></label>
+      </div>
+      <p class="note" id="draw-note" hidden></p>
+    </section>
+
+    <section class="sheet-section">
+      <button type="button" id="btn-restart" class="wide">Restart this deal</button>
+    </section>
+
+    <section class="sheet-section">
+      <h3>Your record</h3>
+      <dl class="record">
+        <div><dt>Played</dt><dd id="st-played">0</dd></div>
+        <div><dt>Won</dt><dd id="st-won">0</dd></div>
+        <div><dt>Win rate</dt><dd id="st-rate">–</dd></div>
+        <div><dt>Best time</dt><dd id="st-time">–</dd></div>
+        <div><dt>High score</dt><dd id="st-score">–</dd></div>
+      </dl>
+      <button type="button" id="btn-reset-stats" class="link">Reset record</button>
+    </section>
+
+    <section class="sheet-section">
+      <details>
+        <summary>How to play</summary>
+        <div class="rules">
+          <p>Move all 52 cards onto the four foundations in the top right, building each one up by suit from Ace to King.</p>
+          <p>In the seven columns, place cards in descending order with alternating colours, such as a black 6 on a red 7. You can move a whole face-up run at once. Only a King, or a run starting with a King, can fill an empty column.</p>
+          <p>Click the stock in the top left to turn over cards. When it runs out, click the empty spot to turn the waste pile back over.</p>
+          <p><strong>Controls.</strong> Drag cards to move them, or click a card to send it to the best spot. Keyboard: <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> or <kbd>U</kbd> undo, <kbd>D</kbd> draw, <kbd>H</kbd> hint, <kbd>N</kbd> new game.</p>
+          <p><strong>Scoring.</strong> Waste to column +5. Any card to a foundation +10. Uncovering a face-down card +5. Foundation back to a column −15. Turning the waste over −100 when drawing one card, −20 when drawing three. The score never drops below 0.</p>
+        </div>
+      </details>
+    </section>
+  </dialog>
+
+  <dialog id="dlg-confirm" class="sheet small" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Start a new game?</h2>
+      <p id="confirm-text">Your current game will be lost.</p>
+      <div class="sheet-actions">
+        <button value="cancel" class="secondary">Keep playing</button>
+        <button value="ok" id="confirm-ok" class="primary">New game</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-win" class="sheet small win" aria-labelledby="win-title">
+    <form method="dialog">
+      <h2 id="win-title">You won</h2>
+      <dl class="record win-record">
+        <div><dt>Time</dt><dd id="win-time">0:00</dd></div>
+        <div><dt>Moves</dt><dd id="win-moves">0</dd></div>
+        <div><dt>Score</dt><dd id="win-score">0</dd></div>
+      </dl>
+      <p class="note" id="win-note"></p>
+      <div class="sheet-actions">
+        <button value="close" class="secondary">Close</button>
+        <button value="again" class="primary">Play again</button>
+      </div>
+    </form>
+  </dialog>
+
+  <noscript><p class="noscript">This game needs JavaScript turned on.</p></noscript>
+</body>
+</html>
